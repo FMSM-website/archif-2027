@@ -6,6 +6,7 @@ import { SHEET_TABS, ARCHIVISTS, INITIAL_RECORDS } from './data/initialData';
 import { OfficialHeader } from './components/OfficialHeader';
 import { LoginScreen } from './components/LoginScreen';
 import { PrintCardModal } from './components/PrintCardModal';
+import { DocumentViewerModal } from './components/DocumentViewerModal';
 import { ExcelImportWizard } from './components/ExcelImportWizard';
 import { OfflineBackupHubModal } from './components/OfflineBackupHubModal';
 import { AdminDashboardModal } from './components/AdminDashboardModal';
@@ -32,7 +33,10 @@ import {
   CheckCircle,
   FileDown,
   X,
-  AlertCircle
+  AlertCircle,
+  Upload,
+  Cpu,
+  FileText
 } from 'lucide-react';
 
 export default function App() {
@@ -162,6 +166,7 @@ export default function App() {
 
   // --- 5. النوافذ المنبثقة والمعالجات ---
   const [printRecord, setPrintRecord] = useState<ArchiveRecord | null>(null);
+  const [viewerRecord, setViewerRecord] = useState<ArchiveRecord | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [showOfflineHub, setShowOfflineHub] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
@@ -182,6 +187,13 @@ export default function App() {
   const [formSheet, setFormSheet] = useState(() => sheetTabs[0]?.id || 'office_users');
   const [formFileType, setFormFileType] = useState('');
 
+  // قيم إدخال الملف الممسوح ضوئياً وتحليله بالذكاء الاصطناعي
+  const [formScannedFile, setFormScannedFile] = useState('');
+  const [formScannedFileName, setFormScannedFileName] = useState('');
+  const [formScannedText, setFormScannedText] = useState('');
+  const [isAnalyzingFile, setIsAnalyzingFile] = useState(false);
+  const [ocrError, setOcrError] = useState('');
+
   // تنظيف وتجهيز النموذج عند الإضافة أو التعديل
   const openAddForm = () => {
     setFormSubFileNumber('');
@@ -194,6 +206,11 @@ export default function App() {
     setFormFundTitle('ملفات مستخدمين');
     setFormSheet(activeTab === 'all' ? (sheetTabs[0]?.id || 'office_users') : activeTab);
     setFormFileType('مقرر');
+    setFormScannedFile('');
+    setFormScannedFileName('');
+    setFormScannedText('');
+    setIsAnalyzingFile(false);
+    setOcrError('');
     setEditingRecord(null);
     setIsAdding(true);
   };
@@ -210,6 +227,11 @@ export default function App() {
     setFormFundTitle(rec.fundTitle);
     setFormSheet(rec.sheet);
     setFormFileType(rec.fileType || 'مقرر');
+    setFormScannedFile(rec.scannedFile || '');
+    setFormScannedFileName(rec.scannedFileName || '');
+    setFormScannedText(rec.scannedText || '');
+    setIsAnalyzingFile(false);
+    setOcrError('');
     setIsAdding(false);
   };
 
@@ -234,6 +256,9 @@ export default function App() {
                 fundTitle: formFundTitle,
                 sheet: formSheet,
                 fileType: formFileType,
+                scannedFile: formScannedFile,
+                scannedFileName: formScannedFileName,
+                scannedText: formScannedText,
                 archivistName: activeUser?.fullName || r.archivistName,
                 department: activeUser?.matsaleh || r.department,
                 updatedAt: new Date().toISOString()
@@ -258,6 +283,9 @@ export default function App() {
         department: activeUser?.matsaleh || 'ارشيف المديرية الجهوية للميزانية',
         sheet: formSheet,
         fileType: formFileType,
+        scannedFile: formScannedFile,
+        scannedFileName: formScannedFileName,
+        scannedText: formScannedText,
         createdAt: new Date().toISOString()
       };
       setRecords(prev => [newRec, ...prev]);
@@ -266,6 +294,62 @@ export default function App() {
     
     // تنظيف المدخلات بعد الحفظ
     setFormTitle('');
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      setFormScannedFile(reader.result as string);
+      setFormScannedFileName(file.name);
+      setOcrError('');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRunOCR = async () => {
+    if (!formScannedFile) return;
+    setIsAnalyzingFile(true);
+    setOcrError('');
+
+    try {
+      let mimeType = 'image/jpeg';
+      if (formScannedFileName.toLowerCase().endsWith('.pdf')) {
+        mimeType = 'application/pdf';
+      } else if (formScannedFileName.toLowerCase().endsWith('.png')) {
+        mimeType = 'image/png';
+      }
+
+      const response = await fetch('/api/archive/ocr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fileBase64: formScannedFile,
+          mimeType,
+        }),
+      });
+
+      if (!response.ok) {
+        const errData = await response.json();
+        throw new Error(errData.error || 'فشل في استخراج نصوص الملف.');
+      }
+
+      const data = await response.json();
+      if (data.success) {
+        setFormScannedText(data.text);
+      } else {
+        throw new Error('لم ينجح الاستخراج.');
+      }
+    } catch (err: any) {
+      console.error(err);
+      setOcrError(err.message || 'حدث خطأ أثناء فحص الملف. يرجى التحقق من مفتاح الذكاء الاصطناعي.');
+    } finally {
+      setIsAnalyzingFile(false);
+    }
   };
 
   // مساعد لتمثيل نوع الملف الأرشيفي على شكل وسم ملون
@@ -360,7 +444,7 @@ export default function App() {
         return false;
       }
 
-      // 2. تصفية مربع البحث العام (البحث في الاسم، العنوان، أو رقم الملف الفرعي، أو نوع الملف)
+      // 2. تصفية مربع البحث العام (البحث في الاسم، العنوان، أو رقم الملف الفرعي، أو نوع الملف، أو النص المستخرج بالمسح الضوئي)
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase().trim();
         const matchesTitle = rec.title.toLowerCase().includes(query);
@@ -369,8 +453,9 @@ export default function App() {
         const matchesBox = rec.boxNumber.toLowerCase().includes(query);
         const matchesFund = rec.fundTitle.toLowerCase().includes(query);
         const matchesFileType = rec.fileType && rec.fileType.toLowerCase().includes(query);
+        const matchesScannedText = rec.scannedText && rec.scannedText.toLowerCase().includes(query);
         
-        if (!matchesTitle && !matchesProducer && !matchesSubFile && !matchesBox && !matchesFund && !matchesFileType) {
+        if (!matchesTitle && !matchesProducer && !matchesSubFile && !matchesBox && !matchesFund && !matchesFileType && !matchesScannedText) {
           return false;
         }
       }
@@ -1355,12 +1440,24 @@ export default function App() {
 
                       {/* Full title (with highlight search query matching) */}
                       <td className="p-4 font-medium text-slate-900 max-w-sm md:max-w-md leading-relaxed font-sans">
-                        {highlightMatch(rec.title, searchQuery)}
-                        {rec.remark && (
-                          <span className="block text-[10px] text-slate-400 mt-1 font-semibold leading-normal">
-                             ملاحظة: {rec.remark}
-                           </span>
-                        )}
+                        <div className="flex flex-col items-start gap-1">
+                          <span>{highlightMatch(rec.title, searchQuery)}</span>
+                          {rec.remark && (
+                            <span className="block text-[10px] text-slate-400 font-semibold leading-normal">
+                               ملاحظة: {rec.remark}
+                             </span>
+                          )}
+                          {rec.scannedFile && (
+                            <button
+                              onClick={() => setViewerRecord(rec)}
+                              type="button"
+                              className="inline-flex items-center gap-1.5 mt-1 p-1 px-2.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white rounded-md text-[10px] font-bold border border-emerald-100 cursor-pointer transition-all active:scale-95 no-print"
+                            >
+                              <FileText size={11} />
+                              <span>الملف الضوئي مفهرس بالكامل (OCR) 📎</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
 
                       {/* File Type badge */}
@@ -1391,6 +1488,16 @@ export default function App() {
                       <td className="p-4 text-center whitespace-nowrap no-print">
                         <div className="flex items-center justify-center gap-1.5">
                           
+                          {rec.scannedFile && (
+                            <button
+                              onClick={() => setViewerRecord(rec)}
+                              title="استعراض الوثيقة الممسوحة ضوئياً وتكشيف النصوص (OCR)"
+                              className="p-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-700 hover:text-white rounded-lg cursor-pointer transition-all border border-emerald-200"
+                            >
+                              <FileText size={13} />
+                            </button>
+                          )}
+
                           <button
                             onClick={() => setPrintRecord(rec)}
                             title="طباعة بطاقة التشخيص للعلبة"
@@ -1706,6 +1813,120 @@ export default function App() {
 
                 </div>
 
+                {/* 📂 Scanned Document Attachment and AI OCR Section */}
+                <div className="border-t border-slate-200 pt-4 mt-2 text-right">
+                  <h4 className="text-xs font-bold text-slate-700 mb-2 flex items-center justify-start gap-1">
+                    <FileText size={14} className="text-emerald-700" />
+                    <span>الملف الممسوح ضوئياً واستخراج النصوص بالذكاء الاصطناعي:</span>
+                  </h4>
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Column 1: Document Upload / Drop-zone */}
+                    <div className="space-y-3">
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">تحميل الملف الضوئي أو الصورة:</label>
+                      
+                      {!formScannedFile ? (
+                        <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center hover:bg-slate-50 transition-all cursor-pointer relative group">
+                          <input
+                            type="file"
+                            accept="image/*,application/pdf"
+                            onChange={handleFileChange}
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                          />
+                          <Upload className="mx-auto text-slate-400 group-hover:text-emerald-700 transition-colors mb-2" size={28} />
+                          <p className="text-xs font-semibold text-slate-700">اضغط هنا لرفع الوثيقة الممسوحة</p>
+                          <p className="text-[10px] text-slate-400 mt-1">صيغ مدعومة: صور (PNG/JPG) أو ملفات PDF</p>
+                        </div>
+                      ) : (
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col justify-between h-auto relative">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormScannedFile('');
+                              setFormScannedFileName('');
+                              setFormScannedText('');
+                              setOcrError('');
+                            }}
+                            className="absolute top-2 left-2 p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs cursor-pointer transition-colors border border-red-200"
+                            title="إزالة هذا الملف"
+                          >
+                            <X size={14} />
+                          </button>
+                          
+                          <div className="flex items-start gap-3 mt-1 pr-6">
+                            <div className="p-3 bg-white rounded-lg border border-slate-200 text-slate-500 font-bold shrink-0">
+                              {formScannedFileName.toLowerCase().endsWith('.pdf') ? 'PDF 📄' : 'صورة 🖼️'}
+                            </div>
+                            <div className="text-right overflow-hidden min-w-0">
+                              <p className="text-xs font-bold text-slate-700 truncate font-mono" title={formScannedFileName}>
+                                {formScannedFileName}
+                              </p>
+                              <p className="text-[10px] text-slate-400 mt-0.5">ملف جاهز للفحص والمسح الضوئي</p>
+                            </div>
+                          </div>
+
+                          {/* Image preview helper if not PDF */}
+                          {!formScannedFileName.toLowerCase().endsWith('.pdf') && (
+                            <div className="mt-3 rounded-lg overflow-hidden border border-slate-200/60 max-h-32 flex justify-center bg-white p-1">
+                              <img src={formScannedFile} alt="Preview" className="max-h-full object-contain" referrerPolicy="no-referrer" />
+                            </div>
+                          )}
+
+                          <div className="mt-4 pt-3 border-t border-slate-200/60 flex flex-col gap-2">
+                            <button
+                              type="button"
+                              disabled={isAnalyzingFile}
+                              onClick={handleRunOCR}
+                              className={`w-full p-2.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                                isAnalyzingFile
+                                  ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                                  : 'bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 text-white shadow-xs'
+                              }`}
+                            >
+                              {isAnalyzingFile ? (
+                                <>
+                                  <RefreshCw className="animate-spin" size={14} />
+                                  <span>جاري فحص وتكشيف الملف بالذكاء الاصطناعي...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Cpu size={14} />
+                                  <span>مسح ضوئي واستخراج النصوص بالذكاء الاصطناعي 🌟</span>
+                                </>
+                              )}
+                            </button>
+
+                            {ocrError && (
+                              <p className="text-[10px] text-red-600 bg-red-50 p-2 rounded border border-red-100 font-semibold leading-normal">
+                                ⚠️ {ocrError}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Column 2: Extracted Text Editor / Viewer */}
+                    <div className="flex flex-col h-full justify-between">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                          النصوص المفهرسة المستخرجة تلقائياً (قابل للتعديل والتحسين):
+                        </label>
+                        <p className="text-[10px] text-slate-400 mb-2 leading-relaxed">
+                          هذه الخانة تحتوي على الكلمات والجداول والأسماء والتفاصيل التي يقرأها الذكاء الاصطناعي من الملف الضوئي لتسهيل إيجاد السجل عند استخدام شريط البحث العام.
+                        </p>
+                      </div>
+                      
+                      <textarea
+                        className="w-full flex-1 h-36 md:h-full min-h-[140px] text-xs p-3 rounded-lg bg-slate-50 border border-slate-200 text-right focus:outline-none focus:ring-1 focus:ring-emerald-700 font-mono resize-none leading-relaxed"
+                        placeholder="اضغط على زر المسح الضوئي لاستخراج النصوص تلقائياً، أو اكتب نصوصاً إضافية يدوياً هنا للبحث بها..."
+                        value={formScannedText}
+                        onChange={(e) => setFormScannedText(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 {/* Informative credentials status autofills */}
                 <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-100/60 grid grid-cols-1 md:grid-cols-2 gap-2 text-[10px] text-emerald-800">
                   <span>👤 الأرشيفي المدبج: <strong>{activeUser.fullName}</strong></span>
@@ -1745,6 +1966,14 @@ export default function App() {
           record={printRecord}
           allRecordsInBox={recordsInSelectedBox}
           onClose={() => setPrintRecord(null)}
+        />
+      )}
+
+      {/* مستعرض الوثائق الممسوحة ضوئياً وتكشيف النصوص (OCR) */}
+      {viewerRecord && (
+        <DocumentViewerModal
+          record={viewerRecord}
+          onClose={() => setViewerRecord(null)}
         />
       )}
 

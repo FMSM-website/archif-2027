@@ -12,6 +12,9 @@ export interface ArchiveRecord {
   department: string; // المصلحة (مثال: أرشيف المديرية الجهوية للميزانية)
   sheet: string; // اسم ورقة الكلاسور أو التصنيف (مثال: 'office_users' | 'office_appeals' إلخ)
   fileType?: string; // نوع الملف الأرشيفي (مثال: مقرر، مراسلة، محضر، كشف...)
+  scannedFile?: string; // الملف الممسوح ضوئياً (Base64)
+  scannedFileName?: string; // اسم الملف الممسوح
+  scannedText?: string; // النص المستخرج بالذكاء الاصطناعي (OCR) للبحث الفوري
   createdAt: string;
   updatedAt?: string;
 }
